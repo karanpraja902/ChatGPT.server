@@ -1,4 +1,4 @@
-# DeepSeek AI Backend
+# CHATGPT Backend
 
 This is the backend API server for the ChatGPT Application built with Node.js, Express.js, and MongoDB.
 
