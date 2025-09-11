@@ -14,7 +14,7 @@ console.log("- GOOGLE_CLIENT_ID:", process.env.GOOGLE_CLIENT_ID ? "SET" : "NOT S
 console.log("- GOOGLE_CLIENT_SECRET:", process.env.GOOGLE_CLIENT_SECRET ? "SET" : "NOT SET");
 
 // Construct callback URL - point to frontend API route
-const frontendUrl = process.env.CLIENT_URL || (process.env.NODE_ENV === 'production' ? 'https://chat-gpt-client-indol.vercel.' : 'http://localhost:3000');
+const frontendUrl = process.env.CLIENT_URL || (process.env.NODE_ENV === 'production' ? 'https://chat-gpt-client-indol.vercel.app' : 'http://localhost:3000');
 
 const callbackURL = `${frontendUrl}/api/auth/google`;
 
