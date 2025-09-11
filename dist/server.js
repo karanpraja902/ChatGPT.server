@@ -22,6 +22,7 @@ const cloudinary_1 = __importDefault(require("./routes/cloudinary"));
 const ai_1 = __importDefault(require("./routes/ai"));
 const weather_1 = __importDefault(require("./routes/weather"));
 const stripe_1 = __importDefault(require("./routes/stripe"));
+const research_1 = __importDefault(require("./routes/research"));
 const validation_1 = require("./middleware/validation");
 const passport_1 = __importDefault(require("passport"));
 require("./strategy/google");
@@ -102,6 +103,7 @@ app.use('/api/cloudinary', limiter);
 app.use('/api/ai', limiter);
 app.use('/api/weather', limiter);
 app.use('/api/stripe', limiter);
+app.use('/api/research', limiter);
 // Body parsing middleware
 app.use(express_1.default.json({ limit: '10mb' }));
 app.use(express_1.default.urlencoded({ extended: true, limit: '10mb' }));
@@ -122,6 +124,7 @@ app.use('/api/cloudinary', cloudinary_1.default);
 app.use('/api/ai', ai_1.default);
 app.use('/api/weather', weather_1.default);
 app.use('/api/stripe', stripe_1.default);
+app.use('/api/research', research_1.default);
 // Validation error handling middleware
 app.use(validation_1.handleValidationError);
 const welcomeStrings = [

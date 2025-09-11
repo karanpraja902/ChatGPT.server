@@ -18,6 +18,7 @@ import cloudinaryRoutes from './routes/cloudinary';
 import aiRoutes from './routes/ai';
 import weatherRoutes from './routes/weather';
 import stripeRoutes from './routes/stripe';
+import researchRoutes from './routes/research';
 import { handleValidationError } from './middleware/validation';
 
 import passport from "passport";
@@ -101,6 +102,7 @@ app.use('/api/cloudinary', limiter);
 app.use('/api/ai', limiter);
 app.use('/api/weather', limiter);
 app.use('/api/stripe', limiter);
+app.use('/api/research', limiter);
 
 // Body parsing middleware
 app.use(express.json({ limit: '10mb' }));
@@ -126,6 +128,7 @@ app.use('/api/cloudinary', cloudinaryRoutes);
 app.use('/api/ai', aiRoutes);
 app.use('/api/weather', weatherRoutes);
 app.use('/api/stripe', stripeRoutes);
+app.use('/api/research', researchRoutes);
 // Validation error handling middleware
 app.use(handleValidationError);
 const welcomeStrings = [
