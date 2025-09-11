@@ -70,52 +70,52 @@ export const initializeStaticUser = asyncHandler(async (req: Request, res: Respo
 });
 
 // Get user with memory
-export const getUserWithMemory = asyncHandler(async (req: Request, res: Response): Promise<void> => {
-  try {
-    const { userId } = req.query;
+// export const getUserWithMemory = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+//   try {
+//     const { userId } = req.query;
     
-    if (!userId || typeof userId !== 'string') {
-      res.status(400).json({ 
-        success: false,
-        error: 'User ID required' 
-      });
-      return;
-    }
+//     if (!userId || typeof userId !== 'string') {
+//       res.status(400).json({ 
+//         success: false,
+//         error: 'User ID required' 
+//       });
+//       return;
+//     }
     
-    const user = await User.findOne({ id: userId, isActive: true });
+//     const user = await User.findOne({ id: userId, isActive: true });
     
-    if (!user) {
-      res.status(404).json({ 
-        success: false,
-        error: 'User not found' 
-      });
-      return;
-    }
+//     if (!user) {
+//       res.status(404).json({ 
+//         success: false,
+//         error: 'User not found' 
+//       });
+//       return;
+//     }
     
-    const response: ApiResponse<any> = {
-      success: true,
-      data: {
+//     const response: ApiResponse<any> = {
+//       success: true,
+//       data: {
         
-        user: {
-          id: user.id,
-          email: user.email,
-          username: user.username,
-          name: user.name,
-          preferences: user.preferences,
-        },
-        memory: user.memory,
-      }
-    };
+//         user: {
+//           id: user.id,
+//           email: user.email,
+//           username: user.username,
+//           name: user.name,
+//           preferences: user.preferences,
+//         },
+//         memory: user.memory,
+//       }
+//     };
     
-    res.status(200).json(response);
-  } catch (error: any) {
-    console.error('Get user error:', error);
-    res.status(500).json({ 
-      success: false,
-      error: 'Failed to get user' 
-    });
-  }
-});
+//     res.status(200).json(response);
+//   } catch (error: any) {
+//     console.error('Get user error:', error);
+//     res.status(500).json({ 
+//       success: false,
+//       error: 'Failed to get user' 
+//     });
+//   }
+// });
 
 // Check if email exists
 export const checkEmail = asyncHandler(async (req: Request, res: Response): Promise<void> => {

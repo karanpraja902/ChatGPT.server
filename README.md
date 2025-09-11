@@ -94,13 +94,21 @@ Create a `.env` file in the backend directory with the following variables:
 ```env
 # Server Configuration
 PORT=5000
-NODE_ENV=development
+NODE_ENV=production
 
 # MongoDB Configuration
-MONGODB_URI=mongodb://localhost:27017/deepseek-ai
+MONGODB_URI=mongodb_string
 
 # JWT Configuration
 JWT_SECRET=your-super-secret-jwt-key-here
+
+# Google OAuth Configuration
+GOOGLE_CLIENT_ID=your-google-client-id
+GOOGLE_CLIENT_SECRET=your-google-client-secret
+# IMPORTANT: Set this to your production domain in production (e.g., https://yourdomain.com)
+# For local development, use: http://localhost:5000
+# For production, use: your client url
+BACKEND_URL=your server url
 
 # Cloudinary Configuration
 CLOUDINARY_CLOUD_NAME=your-cloud-name
@@ -108,7 +116,19 @@ CLOUDINARY_API_KEY=your-api-key
 CLOUDINARY_API_SECRET=your-api-secret
 
 # Client URL (for CORS)
-CLIENT_URL=https://deepseek-ai-client.vercel.app
+# For local development: http://localhost:3000
+# For production: your server url
+# Note: Common production origins are automatically included in CORS
+CLIENT_URL=your client url
+
+# AI Service Configuration
+GOOGLE_GENERATIVE_AI_API_KEY=your-google-api-key
+GOOGLE_API_KEY=your-google-api-key
+
+
+# Web Search Configuration (SerpAPI)
+SERPAPI_KEY=your-serpapi-key
+
 ```
 
 ## API Endpoints

@@ -2,7 +2,7 @@ import express from 'express';
 import passport from 'passport';
 import { 
   initializeStaticUser, 
-  getUserWithMemory, 
+  
   checkEmail,
   login, 
   updateUserMemory,
@@ -21,7 +21,7 @@ const router = express.Router();
 router.post('/init', initializeStaticUser);
 
 // Get user with memory
-router.get('/user', getUserWithMemory);
+
 
 // Check if email exists
 router.post('/check-email', checkEmail);

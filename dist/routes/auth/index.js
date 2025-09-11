@@ -11,7 +11,6 @@ const router = express_1.default.Router();
 // Initialize static user
 router.post('/init', auth_1.initializeStaticUser);
 // Get user with memory
-router.get('/user', auth_1.getUserWithMemory);
 // Check if email exists
 router.post('/check-email', auth_1.checkEmail);
 // Login user

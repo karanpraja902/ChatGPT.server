@@ -7,15 +7,13 @@ exports.getAvailableModelsHandler = exports.generateImageHandler = exports.strea
 const ai_1 = require("ai");
 // import { googleTools } from '@ai-sdk/google/internal';
 const express_async_handler_1 = __importDefault(require("express-async-handler"));
-const axios_1 = __importDefault(require("axios"));
 const cloudinary_1 = require("cloudinary");
+const mem0ai_1 = __importDefault(require("mem0ai"));
 const google_1 = require("@ai-sdk/google");
-const vercel_ai_provider_1 = require("@mem0/vercel-ai-provider");
+const context_manager_1 = require("../../utils/context-manager");
 // import { GoogleAICacheManager } from '@google/generative-ai/server';
 // Model provider imports
 const modelProvider_1 = require("../../services/modelProvider");
-// Context management imports
-const contextManager_1 = require("../../services/contextManager");
 const cloudinaryConfig = {
     cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
     api_key: process.env.CLOUDINARY_API_KEY,
@@ -31,6 +29,155 @@ if (!cloudinaryConfig.cloud_name || !cloudinaryConfig.api_key || !cloudinaryConf
     });
 }
 cloudinary_1.v2.config(cloudinaryConfig);
+const memoryCache = {};
+const CACHE_DURATION = 5 * 60 * 1000; // 5 minutes cache duration
+const MAX_CACHE_SIZE = 50; // Maximum number of users to cache
+const MAX_MEMORY_LENGTH = 5000; // Maximum memory string length per user
+// Initialize MemoryClient and suppress telemetry errors
+let mem0 = null;
+try {
+    // Override console.error to suppress telemetry errors
+    const originalConsoleError = console.error;
+    console.error = (...args) => {
+        const message = args.join(' ');
+        if (message.includes('Telemetry event capture failed') ||
+            message.includes('fetch failed') ||
+            message.includes('UND_ERR_CONNECT_TIMEOUT')) {
+            // Suppress telemetry-related errors
+            return;
+        }
+        originalConsoleError.apply(console, args);
+    };
+    mem0 = new mem0ai_1.default({
+        apiKey: process.env.MEM0_API_KEY
+    });
+    console.log("✅ Mem0 initialized:", !!process.env.MEM0_API_KEY);
+}
+catch (error) {
+    console.warn("⚠️ Mem0 initialization failed:", error);
+    mem0 = null;
+}
+// Function to manage cache size with LRU eviction
+const manageCacheSize = () => {
+    const cacheKeys = Object.keys(memoryCache);
+    if (cacheKeys.length <= MAX_CACHE_SIZE) {
+        return;
+    }
+    // Sort by last accessed time and remove oldest entries
+    const sortedKeys = cacheKeys.sort((a, b) => memoryCache[a].lastAccessed - memoryCache[b].lastAccessed);
+    const keysToRemove = sortedKeys.slice(0, cacheKeys.length - MAX_CACHE_SIZE);
+    keysToRemove.forEach(key => {
+        delete memoryCache[key];
+    });
+    console.log(`🗑️ Evicted ${keysToRemove.length} cache entries (LRU)`);
+};
+// Enhanced memory retrieval with background refresh and timeout handling
+const getMemoriesWithCache = async (userId, query) => {
+    const cacheKey = userId;
+    const now = Date.now();
+    // Return cached immediately if available
+    if (memoryCache[cacheKey] && (now - memoryCache[cacheKey].timestamp) < CACHE_DURATION) {
+        console.log('✅ Using cached memories for user:', userId);
+        // Update last accessed time for LRU
+        memoryCache[cacheKey].lastAccessed = now;
+        // Background refresh if cache is more than 2 minutes old
+        if ((now - memoryCache[cacheKey].timestamp) > 2 * 60 * 1000) {
+            refreshMemoriesBackground(userId, query);
+        }
+        return memoryCache[cacheKey].memories;
+    }
+    // If no cache, try to fetch with short timeout for faster response
+    try {
+        console.log('🔄 Fast fetching memories from Mem0 for user:', userId);
+        const memoriesPromise = mem0.getAll({
+            user_id: userId,
+            page: 1,
+            page_size: 5
+        });
+        // Wait max 1.5 seconds for memories to avoid blocking response
+        const memories = await Promise.race([
+            memoriesPromise,
+            new Promise((resolve) => setTimeout(() => resolve(''), 10000))
+        ]);
+        if (memories && memories.results && memories.results.length > 0) {
+            // Format memories as string
+            const memoriesString = memories.results.map((mem) => `${mem.user_id === userId ? 'User' : 'AI'}: ${mem.memory}`).join('\n');
+            // Truncate memories if too long to prevent excessive memory usage
+            const truncatedMemories = memoriesString.length > MAX_MEMORY_LENGTH
+                ? memoriesString.substring(0, MAX_MEMORY_LENGTH) + '...[truncated]'
+                : memoriesString;
+            memoryCache[cacheKey] = {
+                memories: truncatedMemories,
+                timestamp: now,
+                query: query,
+                lastAccessed: now
+            };
+            // Manage cache size after adding new entry
+            manageCacheSize();
+            console.log('✅ Memories cached for user:', userId);
+            return truncatedMemories;
+        }
+        return '';
+    }
+    catch (error) {
+        console.error('❌ Fast memory fetch failed:', error);
+        // Return expired cache if available
+        if (memoryCache[cacheKey]) {
+            console.log('⚠️ Using expired cached memories due to fetch error');
+            return memoryCache[cacheKey].memories;
+        }
+        return '';
+    }
+};
+// Background memory refresh to keep cache warm
+const refreshMemoriesBackground = (userId, query) => {
+    setImmediate(async () => {
+        try {
+            console.log('🔄 Background refresh for user:', userId);
+            const memories = await mem0.getAll({
+                user_id: userId,
+                page: 1,
+                page_size: 5
+            });
+            if (memories && memories.results && memories.results.length > 0) {
+                const memoriesString = memories.results.map((mem) => `${mem.user_id === userId ? 'User' : 'AI'}: ${mem.memory}`).join('\n');
+                memoryCache[userId] = {
+                    memories: memoriesString,
+                    timestamp: Date.now(),
+                    query: query,
+                    lastAccessed: Date.now()
+                };
+                console.log('✅ Background memory refresh completed for user:', userId);
+            }
+        }
+        catch (error) {
+            console.error('❌ Background memory refresh failed:', error);
+        }
+    });
+};
+// Function to invalidate cache for a user (when new memories are added)
+const invalidateUserCache = (userId) => {
+    if (memoryCache[userId]) {
+        delete memoryCache[userId];
+        console.log('🗑️ Invalidated memory cache for user:', userId);
+    }
+};
+// Function to clean up expired cache entries
+const cleanupExpiredCache = () => {
+    const now = Date.now();
+    let cleanedCount = 0;
+    Object.keys(memoryCache).forEach(userId => {
+        if ((now - memoryCache[userId].timestamp) > CACHE_DURATION) {
+            delete memoryCache[userId];
+            cleanedCount++;
+        }
+    });
+    if (cleanedCount > 0) {
+        console.log(`🧹 Cleaned up ${cleanedCount} expired cache entries`);
+    }
+};
+// Clean up expired cache every 10 minutes
+setInterval(cleanupExpiredCache, 10 * 60 * 1000);
 exports.streamChat = (0, express_async_handler_1.default)(async (req, res) => {
     try {
         console.log("streamChat req.body:");
@@ -94,126 +241,126 @@ exports.streamChat = (0, express_async_handler_1.default)(async (req, res) => {
         }));
         // Filter out null values
         transformedMessages = transformedMessages.filter(msg => msg !== null && msg !== undefined);
-        // Initialize mem0 for memory management
-        let mem0;
-        if (process.env.MEM0_API_KEY && userId) {
-            try {
-                mem0 = (0, vercel_ai_provider_1.createMem0)({
-                    provider: "google",
-                    mem0ApiKey: process.env.MEM0_API_KEY,
-                    apiKey: process.env.GOOGLE_GENERATIVE_AI_API_KEY,
-                    config: {
-                    // Options for LLM Provider
-                    },
-                    // Optional Mem0 Global Config
-                    mem0Config: {
-                        user_id: userId,
-                    },
-                });
-                // Add current conversation to memories
-                await (0, vercel_ai_provider_1.addMemories)(transformedMessages, { user_id: userId, mem0ApiKey: process.env.MEM0_API_KEY });
-                console.log(` Added ${transformedMessages.length} messages to memories for user ${userId}`);
-            }
-            catch (mem0Error) {
-                console.warn(' Mem0 initialization failed:', mem0Error);
-                // Continue without memory management if mem0 fails
-            }
-        }
-        // Retrieve relevant memories for context
-        let relevantMemories = '';
-        if (process.env.MEM0_API_KEY && userId) {
-            try {
-                // For now, we'll implement a simple memory retrieval using HTTP API
-                // This can be enhanced later with proper Mem0 client integration
-                const latestUserMessage = transformedMessages
-                    .filter(msg => msg.role === 'user')
-                    .slice(-1)[0];
-                if (latestUserMessage) {
-                    const query = latestUserMessage.content || latestUserMessage.parts?.[0]?.text || '';
-                    // Use Mem0 API directly to search for memories
-                    const response = await axios_1.default.post('https://api.mem0.ai/v1/memories/search', {
-                        query: query,
-                        filters: {
-                            AND: [
-                                { user_id: userId }
-                            ]
-                        }
-                    }, {
-                        headers: {
-                            'Authorization': `Bearer ${process.env.MEM0_API_KEY}`,
-                            'Content-Type': 'application/json'
-                        }
-                    });
-                    if (response.data && response.data.results && response.data.results.length > 0) {
-                        relevantMemories = response.data.results.map((memory) => memory.memory).join('\n');
-                        console.log(` Retrieved ${response.data.results.length} relevant memories for user ${userId}`);
+        // Check if messages contain file parts
+        const fileAnalysis = {
+            hasFiles: false,
+            fileCount: 0,
+            fileTypes: [],
+            files: []
+        };
+        transformedMessages.forEach(msg => {
+            if (msg.content && Array.isArray(msg.content)) {
+                msg.content.forEach((part) => {
+                    // Check for file type in different possible structures
+                    if (part.type === 'file' || part.type === 'image' || part.url || part.mediaType) {
+                        fileAnalysis.hasFiles = true;
+                        fileAnalysis.fileCount++;
+                        fileAnalysis.fileTypes.push(part.mediaType || part.type || 'unknown');
+                        fileAnalysis.files.push({
+                            url: part.url,
+                            filename: part.filename,
+                            mediaType: part.mediaType || part.type,
+                            role: msg.role,
+                            type: part.type
+                        });
                     }
-                }
+                });
             }
-            catch (memoryError) {
-                console.warn(' Memory retrieval failed:', memoryError);
-                // Continue without memory context if retrieval fails
+        });
+        // Parallel memory retrieval that doesn't block main processing
+        let memoryContext = '';
+        let memoryPromise = null;
+        if (userId && process.env.MEM0_API_KEY && mem0) {
+            console.log("Mem0 integration enabled for user:", userId);
+            // Get the latest user message to use as query for memory retrieval
+            const latestUserMessage = transformedMessages
+                .filter(msg => msg.role === 'user')
+                .pop();
+            if (latestUserMessage) {
+                const userQuery = typeof latestUserMessage.content === 'string'
+                    ? latestUserMessage.content
+                    : latestUserMessage.content?.find((part) => part.type === 'text')?.text || '';
+                console.log('Starting parallel memory retrieval for query:', userQuery);
+                // Start memory retrieval in parallel (don't await yet)
+                if (userQuery.trim()) {
+                    memoryPromise = getMemoriesWithCache(userId, userQuery)
+                        .then(memories => {
+                        if (memories && memories.trim()) {
+                            console.log('✅ Memories retrieved in parallel');
+                            return `\n\nUser Memory Context:\n${memories}\n\nPlease use this memory context to provide personalized and relevant responses.`;
+                        }
+                        return '';
+                    })
+                        .catch(error => {
+                        console.error('❌ Parallel memory retrieval failed:', error);
+                        return '';
+                    });
+                }
             }
         }
-        // console.log("convertedMessages:", convertedMessages.length);
-        // Determine which model to use
-        console.log("requestedModel:", requestedModel);
-        const modelKey = requestedModel && (0, modelProvider_1.isValidModel)(requestedModel) ? requestedModel : modelProvider_1.DEFAULT_MODEL;
-        console.log(`Using model: ${modelKey} (${modelProvider_1.AVAILABLE_MODELS[modelKey]?.displayName})`);
-        console.log("modelKey:", modelKey);
-        // Manage context length to prevent token limit errors
-        const managedMessages = await (0, contextManager_1.manageContext)(transformedMessages, modelKey);
-        // Log context management results
-        const originalTokens = (0, contextManager_1.calculateMessageTokens)(transformedMessages);
-        const managedTokens = (0, contextManager_1.calculateMessageTokens)(managedMessages);
-        const tokenLimit = (0, contextManager_1.getTokenLimit)(modelKey);
-        // console.log(`📊 Context Management:
-        //   Original: ${convertedMessages.length} messages (${originalTokens} tokens)
-        //   Managed: ${managedMessages.length} messages (${managedTokens} tokens)
-        //   Limit: ${tokenLimit} tokens
-        //   Model: ${modelKey}`);
-        // Validate final context
-        const validation = (0, contextManager_1.validateContext)(managedMessages, modelKey);
-        if (!validation.valid) {
-            console.error(` Context validation failed: ${validation.suggestion}`);
-            res.status(400).json({
-                success: false,
-                error: `Context too large for model ${modelKey}. ${validation.suggestion}`,
-                details: {
-                    tokens: validation.tokens,
-                    limit: validation.limit,
-                    modelKey
-                }
-            });
-            return;
+        else {
+            console.log('Skipping Mem0 - userId:', !!userId, 'MEM0_API_KEY:', !!process.env.MEM0_API_KEY, 'mem0:', !!mem0);
         }
         // Build tools - only for Google models for now
-        const tools = modelKey === 'google' ? {
+        const tools = {
             code_execution: google_1.google.tools.codeExecution({}),
             google_search: google_1.google.tools.googleSearch({}),
             url_context: google_1.google.tools.urlContext({}),
-        } : undefined;
+        };
         // Build provider options - only for Google models
-        const providerOptions = modelKey === 'google' ? {
+        const providerOptions = {
             google: {
                 thinkingConfig: {
                     includeThoughts: true,
                 },
             },
-        } : undefined;
+        };
         // console.log("managedMessages:", managedMessages)
-        // Optimized context management: preserve conversation flow while respecting token limits
-        const optimizedMessages = managedMessages; // Use the properly managed context from manageContext()
-        // Add memory context to the messages if available
-        let finalMessages = [...optimizedMessages];
-        if (relevantMemories) {
-            // Insert memory context as a system message at the beginning
-            finalMessages.unshift({
-                role: 'system',
-                content: `Relevant context from previous conversations:\n${relevantMemories}\n\nUse this context to provide more personalized and relevant responses.`
-            });
+        let messagesWithMemory = transformedMessages;
+        if (memoryPromise && transformedMessages.length > 0) {
+            try {
+                // Try to get memory context quickly (max 800ms)
+                const timeoutMemory = Promise.race([
+                    memoryPromise,
+                    new Promise((resolve) => setTimeout(() => resolve(''), 10000))
+                ]);
+                memoryContext = await timeoutMemory;
+                if (memoryContext.trim()) {
+                    // Create a system message with memory context
+                    const systemMessage = {
+                        role: 'system',
+                        content: `You are a helpful AI assistant.${memoryContext}`
+                    };
+                    console.log("systemMessage length:", systemMessage.content.length);
+                    // Add system message at the beginning
+                    messagesWithMemory = [systemMessage, ...transformedMessages];
+                    console.log("messagesWithMemory.length:", messagesWithMemory.length);
+                    console.log('✅ Added memory context to system message');
+                }
+                else {
+                    console.log('No memory context available within timeout, proceeding without');
+                }
+            }
+            catch (error) {
+                console.error('❌ Memory context integration failed:', error);
+                console.log('Proceeding without memory context');
+            }
         }
-        // console.log("optimizedMessages:", optimizedMessages)
+        // Apply context window management
+        const memoryContextLength = memoryContext ? memoryContext.length : 0;
+        const contextManagement = (0, context_manager_1.manageServerContext)(messagesWithMemory, requestedModel || 'google', 800, // System prompt tokens
+        Math.ceil(memoryContextLength / 4) // Estimate memory context tokens
+        );
+        // Log context management results
+        if (contextManagement.strategy !== 'none') {
+            console.log(`🔧 Context Management Applied:
+        Strategy: ${contextManagement.strategy}
+        Original tokens: ${contextManagement.originalTokens}
+        Final tokens: ${contextManagement.finalTokens}
+        Tokens reduced: ${contextManagement.tokensReduced}
+        Within limits: ${contextManagement.withinLimits}`);
+        }
+        const optimizedMessages = contextManagement.messages;
         // Wrap the model call in try-catch to catch OpenRouter errors before streaming
         let result;
         try {
@@ -221,7 +368,7 @@ exports.streamChat = (0, express_async_handler_1.default)(async (req, res) => {
                 model: (0, google_1.google)('gemini-2.5-flash'),
                 tools,
                 providerOptions,
-                messages: finalMessages,
+                messages: optimizedMessages,
                 temperature: 0.4,
             });
         }
@@ -308,6 +455,48 @@ exports.streamChat = (0, express_async_handler_1.default)(async (req, res) => {
                     'Connection': 'keep-alive',
                 }
             });
+            // Store the conversation in Mem0 memory after streaming starts (non-blocking)
+            if (userId && process.env.MEM0_API_KEY && mem0) {
+                // Use setImmediate for truly non-blocking operation
+                setImmediate(() => {
+                    try {
+                        console.log('Queueing conversation for memory storage - user:', userId);
+                        // Get the latest user message
+                        const latestUserMessage = transformedMessages
+                            .filter(msg => msg.role === 'user')
+                            .pop();
+                        if (latestUserMessage) {
+                            // Validate message format before adding to memories
+                            const messageToAdd = {
+                                role: 'user',
+                                content: typeof latestUserMessage.content === 'string'
+                                    ? latestUserMessage.content
+                                    : latestUserMessage.content?.find((part) => part.type === 'text')?.text || ''
+                            };
+                            if (messageToAdd.content.trim()) {
+                                // Queue memory storage in batch processor
+                                const memoryPromise = mem0.add([messageToAdd], {
+                                    user_id: userId
+                                }).then(() => {
+                                    console.log('✅ Conversation stored in Mem0 memory successfully');
+                                    // Invalidate cache since new memories were added
+                                    invalidateUserCache(userId);
+                                }).catch((memoryError) => {
+                                    console.error('❌ Error storing conversation in memory:', memoryError);
+                                });
+                                // Don't wait for memory storage to complete
+                                memoryPromise.catch(() => { }); // Prevent unhandled promise rejection
+                            }
+                            else {
+                                console.log('Skipping empty message for memory storage');
+                            }
+                        }
+                    }
+                    catch (error) {
+                        console.error('❌ Error preparing memory storage:', error);
+                    }
+                });
+            }
         }
         catch (streamError) {
             console.error(' Error streaming response:', streamError);
