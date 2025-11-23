@@ -1,5 +1,5 @@
 {
-  "name": "deepseek-ai-backend",
+  "name": "chatgpt-ai-backend",
   "version": "1.0.0",
   "description": "Backend API for DeepSeek AI Chat Application",
   "main": "dist/server.js",
